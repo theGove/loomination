@@ -46,14 +46,7 @@ export function mountAccount(header) {
         alt.className = 'ldm-account-other';
         alt.textContent = `or ${other.words.name}`;
         alt.title = `Keep your work in ${other.words.where} instead`;
-        alt.addEventListener('click', () => {
-          const ok = confirm(
-            `Keep your drafts, projects and settings in ${other.words.where} instead of ${w.where}?\n\n` +
-              `What's in this browser comes along and is saved there once you sign in. ` +
-              `Photos already in ${w.where} stay there.`,
-          );
-          if (ok) switchTo(other.id);
-        });
+        alt.addEventListener('click', () => offerSwitch(other));
         box.append(alt);
       }
       return;
@@ -65,6 +58,7 @@ export function mountAccount(header) {
           <small class="ldm-account-email"></small>
           <small class="ldm-account-status"></small>
           <a target="_blank" rel="noopener">Manage your saved data</a>
+          <span data-switch></span>
           <button type="button" data-signout>Sign out</button>
         </div>
       </details>`;
@@ -75,7 +69,26 @@ export function mountAccount(header) {
     box.querySelector('.ldm-account-name').textContent = user.name || user.email;
     box.querySelector('.ldm-account-email').textContent = user.name ? user.email : '';
     box.querySelector('[data-signout]').addEventListener('click', signOut);
+    const switches = box.querySelector('[data-switch]');
+    for (const other of alternatives()) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `Use ${other.words.where.replace(/^your /, 'my ')} instead`;
+      b.addEventListener('click', () => offerSwitch(other));
+      switches.before(b);
+    }
+    switches.remove();
     showStatus(T.status());
+  }
+
+  // Keep the weaver's work somewhere else from now on (see storage-choice.js).
+  function offerSwitch(other) {
+    const ok = confirm(
+      `Keep your drafts, projects and settings in ${other.words.where} instead of ${w.where}?\n\n` +
+        `What's in this browser comes along and is saved there once you sign in. ` +
+        `Photos already in ${w.where} stay there.`,
+    );
+    if (ok) switchTo(other.id);
   }
 
   function showStatus(s) {
