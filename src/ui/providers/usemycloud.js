@@ -5,19 +5,19 @@
 // Settings live in the hub's "settings" collection as {value, updatedAt} and
 // are mirrored in this browser (umc:i:<key>), so reads are instant and changes
 // made offline go up later; the newest updatedAt wins, as with Teather.
-// Files go to the hub's File Vault under the same names Teather uses.
+// Files go to the hub (its File Vault, or its database for small files on a hub
+// without one) under the same names Teather uses.
 
-import { createCloud, normalizeHubUrl } from '../../vendor/usemycloud.js';
+import { UseMyCloud, normalizeHubUrl } from '../../vendor/usemycloud.js';
 
 export const id = 'usemycloud';
 
 const ITEM = 'umc:i:'; // {value, updatedAt}
 const DIRTY = 'umc:dirty'; // keys changed here that haven't reached the hub
 const ETAGS = 'umc:etags'; // file name -> {modifiedTime, etag} as last seen
-const HUB = 'loomination.umc.hub'; // the hub address, kept after signing out
+const HUB = 'usemycloud:hub'; // the SDK's "last hub", kept after signing out
 const SCOPES = ['data', 'files'];
 const COLLECTION = 'settings';
-const AI_MODEL = '@cf/meta/llama-3.1-8b-instruct'; // the hub's small built-in text model
 
 let active = null; // the cloud of the provider made on this page, for words.manageUrl
 
@@ -35,6 +35,9 @@ export const words = {
 
 /** Nothing to wait for: the SDK is part of the site. */
 export const load = () => Promise.resolve();
+
+/** The cloud name in a hub address (usemycloud-hub.<name>.workers.dev), or null. */
+export const cloudName = (hub) => /^https:\/\/usemycloud-hub\.([a-z0-9-]+)\.workers\.dev$/i.exec(hub ?? '')?.[1] ?? null;
 
 // Hub keys allow only A-Z a-z 0-9 . _ ~ -, so "loom:abc" is kept as "loom~3Aabc".
 export const encodeKey = (key) =>
@@ -89,12 +92,12 @@ function storageOf(storage) {
 
 /**
  * @param {object} [o]
- * @param {object} [o.cloud]     an SDK cloud (tests pass a fake)
+ * @param {object} [o.cloud]     a UseMyCloud SDK instance (tests pass a fake)
  * @param {Storage} [o.storage]  this browser's storage (default localStorage)
  * @param {Function} [o.askHub]  resolves to the hub address typed by the weaver
  * @param {number} [o.pushDelay] ms to batch setting changes before sending them
  */
-export function create({ cloud = createCloud(), storage, askHub = askHubDialog, pushDelay = 3000 } = {}) {
+export function create({ cloud = new UseMyCloud({ scopes: SCOPES }), storage, askHub = askHubDialog, pushDelay = 3000 } = {}) {
   const store = storageOf(storage);
   active = cloud;
 
@@ -112,21 +115,26 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
   };
 
   // ---- status ----
-  let status = cloud.isConnected() ? 'synced' : 'signed-out';
+  let status = cloud.connected ? 'synced' : 'signed-out';
   const setStatus = (s) => {
     if (s === status) return;
     status = s;
     emit(statusFns, s);
   };
-  const failed = (err) => setStatus(err?.code === 'network_error' ? 'offline' : 'error');
+  const failed = (err) => setStatus(err?.code === 'network' ? 'offline' : 'error');
 
-  const user = () => (cloud.isConnected() ? { name: 'Personal Cloud', email: new URL(cloud.hub).host } : null);
-  cloud.onChange(({ connected }) => {
-    if (!connected) setStatus('signed-out');
+  const user = () => {
+    if (!cloud.connected) return null;
+    const name = cloudName(cloud.hub);
+    return { name: name ? `${name}'s Personal Cloud` : 'Personal Cloud', email: new URL(cloud.hub).host };
+  };
+  cloud.addEventListener('change', () => {
+    if (!cloud.connected) setStatus('signed-out');
     emit(authFns, user());
   });
 
   // ---- settings ----
+  const settings = cloud.db.collection(COLLECTION);
   const readItem = (key) => store.read(ITEM + key, null);
   const dirty = () => new Set(store.read(DIRTY, []));
   const saveDirty = (set) => store.write(DIRTY, set.size ? [...set] : undefined);
@@ -135,7 +143,7 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
 
   let timer = null;
   function schedulePush() {
-    if (!cloud.isConnected()) return;
+    if (!cloud.connected) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
@@ -145,11 +153,11 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
 
   async function push() {
     const keys = dirty();
-    if (!keys.size || !cloud.isConnected()) return;
+    if (!keys.size || !cloud.connected) return;
     setStatus('syncing');
     for (const key of keys) {
       const item = readItem(key);
-      if (item) await cloud.data.put(COLLECTION, encodeKey(key), item);
+      if (item) await settings.put(encodeKey(key), item);
       const now = dirty();
       // Only clear it if it wasn't changed again while sending.
       if (readItem(key)?.updatedAt === item?.updatedAt) now.delete(key);
@@ -159,7 +167,7 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
   }
 
   async function pull() {
-    const remote = await cloud.data.listAll(COLLECTION);
+    const remote = await settings.all();
     const seen = new Set();
     for (const r of remote) {
       let key;
@@ -188,7 +196,7 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
 
   let syncing = null;
   function syncNow() {
-    if (!cloud.isConnected()) return Promise.resolve();
+    if (!cloud.connected) return Promise.resolve();
     if (!syncing) {
       setStatus('syncing');
       syncing = (async () => {
@@ -231,13 +239,19 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
   const files = {
     /** The top level of the folder only, like Teather. */
     async list() {
-      const all = await cloud.files.listAll();
+      const all = [];
+      let cursor = null;
+      do {
+        const page = await cloud.files.list({ cursor, limit: 1000 });
+        all.push(...page.files);
+        cursor = page.cursor;
+      } while (cursor);
       const known = {};
       for (const f of all) known[f.path] = { modifiedTime: f.uploaded, etag: f.etag };
       store.write(ETAGS, Object.keys(known).length ? known : undefined);
       return all.filter((f) => !f.path.includes('/')).map((f) => ({ name: f.path, modifiedTime: f.uploaded }));
     },
-    get: (name) => cloud.files.get(name),
+    get: (name) => cloud.files.download(name),
     /**
      * ifUnmodifiedSince (an HTTP date) refuses with 412 when the file changed
      * since then. It's turned into an exact If-Match on the version this
@@ -257,45 +271,41 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
       }
       let r;
       try {
-        r = await cloud.files.put(name, data, { contentType, ifMatch });
+        r = await cloud.files.upload(name, data, { contentType, ifMatch });
       } catch (err) {
         // The version we expected is gone because the file was deleted: just write it.
-        if (err?.status === 412 && ifMatch && !(await current(name))) r = await cloud.files.put(name, data, { contentType, ifNoneMatch: '*' });
+        if (err?.status === 412 && ifMatch && !(await current(name))) r = await cloud.files.upload(name, data, { contentType, ifNoneMatch: '*' });
         else throw err;
       }
       remember(name, { modifiedTime: r.uploaded, etag: r.etag });
       return { name, modifiedTime: r.uploaded };
     },
     async remove(name) {
-      await cloud.files.remove(name);
+      await cloud.files.delete(name);
       remember(name, null);
     },
   };
 
   // ---- sign-in ----
-  function connectTo(hub) {
-    return cloud.connect({ hub, scopes: SCOPES }).then(
-      async () => {
-        try {
-          store.write(HUB, cloud.hub);
-        } catch {
-          /* ignore */
-        }
-        await syncNow();
-        return user();
-      },
-      (err) => {
-        // Closing the window or saying no isn't an error worth an alert.
-        if (['popup_closed', 'denied'].includes(err?.code)) err.code = 'cancelled';
-        throw err;
-      },
-    );
+  // Closing the window or saying no isn't an error worth an alert.
+  const quietCancel = (err) => {
+    if (err?.code === 'denied') err.code = 'cancelled';
+    throw err;
+  };
+
+  /** Opens the hub's consent window now (call from a click), asking for `scopes`. */
+  function connectTo(hub, scopes = SCOPES) {
+    cloud.scopes = scopes;
+    return cloud.connect(hub).then(async () => {
+      await syncNow();
+      return user();
+    }, quietCancel);
   }
 
   return {
     id,
     words,
-    isSignedIn: () => cloud.isConnected(),
+    isSignedIn: () => cloud.connected,
     user,
     pictureUrl: () => ICON,
     status: () => status,
@@ -303,7 +313,7 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
     onAuthChange: (fn) => (authFns.add(fn), () => authFns.delete(fn)),
     /** Must be called from a click: the hub's consent window opens straight away. */
     signIn() {
-      const hub = store.read(HUB, null);
+      const hub = cloud.lastHub;
       if (hub) {
         // If it doesn't work out (moved, mistyped, closed), ask for the address next time.
         return connectTo(hub).catch((err) => {
@@ -349,7 +359,7 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
      * Only some providers can do this; views check for it before offering.
      */
     async share(name, data, { contentType, expiresIn = 30 * 86400 } = {}) {
-      await cloud.files.put(name, data, { contentType });
+      await cloud.files.upload(name, data, { contentType });
       return cloud.files.share(name, { expiresIn });
     },
     /**
@@ -357,20 +367,13 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
      * if the weaver hasn't allowed AI yet, the consent window opens now.
      */
     allowAi() {
-      if (!cloud.isConnected()) return Promise.reject(Object.assign(new Error('Sign in first.'), { code: 'not_connected' }));
-      if (cloud.scopes.includes('ai')) return Promise.resolve();
-      return cloud.connect({ hub: cloud.hub, scopes: [...SCOPES, 'ai'] }).then(
-        () => undefined,
-        (err) => {
-          if (['popup_closed', 'denied'].includes(err?.code)) err.code = 'cancelled';
-          throw err;
-        },
-      );
+      if (!cloud.connected) return Promise.reject(Object.assign(new Error('Sign in first.'), { code: 'not_connected' }));
+      if (cloud.grantedScopes.includes('ai')) return Promise.resolve();
+      return connectTo(cloud.hub, [...SCOPES, 'ai']).then(() => undefined);
     },
-    /** Ask the hub's built-in AI; resolves to its answer as text. */
+    /** Ask the hub's built-in AI (its current chat model); resolves to its answer as text. */
     async ask(prompt, { maxTokens = 1024 } = {}) {
-      const r = await cloud.ai.run(AI_MODEL, { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens });
-      return String(r?.result?.response ?? '');
+      return String((await cloud.ai.chat([{ role: 'user', content: prompt }], { maxTokens })) ?? '');
     },
     /** Send waiting setting changes now (e.g. before leaving the page). */
     flush: () => push().catch(failed),
@@ -392,8 +395,9 @@ function askHubDialog(connect) {
     dlg.innerHTML = `<form method="dialog">
         <h2>Connect your Personal Cloud</h2>
         <p>Your Personal Cloud is your own small server, set up with UseMyCloud. Loomination keeps your drafts, projects, photos and settings there.</p>
-        <label class="ldm-field">Its address <input name="hub" type="text" inputmode="url" autocomplete="url" spellcheck="false"
-          placeholder="usemycloud-hub.yourname.workers.dev" required></label>
+        <label class="ldm-field">Your cloud name or address <input name="hub" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"
+          placeholder="yourname" required></label>
+        <p class="ldm-hint">The name you chose when you set it up, or its address ending in .workers.dev.</p>
         <p class="ldm-hint" data-err role="alert"></p>
         <div class="ldm-row">
           <button type="submit" class="ldm-primary" value="connect">Connect</button>
@@ -412,9 +416,11 @@ function askHubDialog(connect) {
     dlg.addEventListener('cancel', () => close(null));
     dlg.querySelector('form').addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const hub = normalizeHubUrl(input.value);
-      if (!hub) {
-        err.textContent = 'That doesn’t look like an address. It usually ends in .workers.dev.';
+      let hub;
+      try {
+        hub = normalizeHubUrl(input.value);
+      } catch (e) {
+        err.textContent = e.message;
         return;
       }
       // Still inside the weaver's click: open the consent window now.

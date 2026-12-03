@@ -260,7 +260,7 @@ export function mountAiHelper(root, { libraryBase, designerUrl, loomUrl, coneUrl
           cancelled: 'Not asked: AI wasn’t allowed.',
           ai_not_enabled: 'AI isn’t turned on in your Personal Cloud. Copy the prompt into any chat AI instead.',
           ai_daily_limit: 'Your Personal Cloud’s AI allowance for today is used up. Copy the prompt into any chat AI instead.',
-          network_error: 'Your Personal Cloud couldn’t be reached. Check your connection and try again.',
+          network: 'Your Personal Cloud couldn’t be reached. Check your connection and try again.',
         }[err?.code] ?? `It couldn’t answer: ${err?.message ?? err}`;
       })
       .finally(done);

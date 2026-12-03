@@ -23,66 +23,77 @@ function freshStorage() {
 
 const fail = (status, code) => Object.assign(new Error(code), { status, code });
 
-function fakeCloud() {
+/** Stands in for the UseMyCloud SDK (packages/client-sdk), over an in-memory hub. */
+function fakeCloud(storage = globalThis.localStorage) {
   // Writes 1.5 s apart, so two can land in the same second: only etags tell them apart.
   let clock = Date.parse('2026-12-01T00:00:00Z');
   let n = 0;
   const vault = new Map(); // path -> {data, etag, uploaded}
   const rows = new Map(); // key -> value
   const fns = new Set();
+  const changed = () => fns.forEach((f) => f(new Event('change')));
   const C = {
     hub: null,
+    scopes: ['data'],
+    grantedScopes: [],
     offline: false,
     vault,
     rows,
-    scopes: [],
     connects: [],
     asked: [],
-    isConnected: () => !!C.hub,
-    onChange: (fn) => fns.add(fn),
-    async connect({ hub, scopes = ['data'] }) {
-      C.connects.push(scopes);
-      C.scopes = scopes;
-      C.hub = hub.startsWith('https://') ? hub : `https://${hub}`;
-      fns.forEach((f) => f({ connected: true }));
+    get connected() {
+      return !!C.hub;
+    },
+    get lastHub() {
+      return storage?.getItem('usemycloud:hub') ?? null;
+    },
+    addEventListener: (_type, fn) => fns.add(fn),
+    async connect(hubInput) {
+      const name = String(hubInput);
+      C.connects.push([...C.scopes]);
+      C.hub = name.startsWith('https://') ? name : `https://usemycloud-hub.${name}.workers.dev`;
+      C.grantedScopes = [...C.scopes];
+      storage?.setItem('usemycloud:hub', C.hub);
+      changed();
+      return { hub: C.hub, scopes: C.grantedScopes };
     },
     disconnect() {
       C.hub = null;
-      fns.forEach((f) => f({ connected: false }));
+      changed();
     },
     ai: {
-      async run(model, input) {
-        if (!C.scopes.includes('ai')) throw fail(403, 'scope_required');
-        C.asked.push({ model, input });
-        return { model, result: { response: 'Try Y1 in a 2/2 twill.\n```json\n{"recommendations": []}\n```' } };
+      async chat(input, { maxTokens } = {}) {
+        if (!C.grantedScopes.includes('ai')) throw fail(403, 'scope_required');
+        C.asked.push({ input, maxTokens });
+        return 'Try Y1 in a 2/2 twill.\n```json\n{"recommendations": []}\n```';
       },
     },
-    data: {
-      async listAll() {
-        if (C.offline) throw fail(0, 'network_error');
-        return [...rows].map(([key, value]) => ({ key, value: structuredClone(value) }));
-      },
-      async put(_c, key, value) {
-        if (C.offline) throw fail(0, 'network_error');
-        rows.set(key, structuredClone(value));
-        return { key };
-      },
+    db: {
+      collection: () => ({
+        async all() {
+          if (C.offline) throw fail(0, 'network');
+          return [...rows].map(([key, value]) => ({ key, value: structuredClone(value) }));
+        },
+        async put(key, value) {
+          if (C.offline) throw fail(0, 'network');
+          rows.set(key, structuredClone(value));
+          return { key };
+        },
+      }),
     },
     files: {
-      async listAll() {
-        if (C.offline) throw fail(0, 'network_error');
-        return [...vault].map(([path, f]) => ({ path, uploaded: f.uploaded, etag: f.etag }));
-      },
       async list({ prefix = '' } = {}) {
-        return { files: (await C.files.listAll()).filter((f) => f.path.startsWith(prefix)), cursor: null };
+        if (C.offline) throw fail(0, 'network');
+        const files = [...vault].map(([path, f]) => ({ path, uploaded: f.uploaded, etag: f.etag }));
+        return { files: files.filter((f) => f.path.startsWith(prefix)), cursor: null };
       },
-      async get(path) {
+      async download(path) {
         if (!vault.has(path)) throw fail(404, 'not_found');
         const { data } = vault.get(path);
         return { text: async () => String(data) };
       },
-      async put(path, data, { ifMatch, ifNoneMatch } = {}) {
-        if (C.offline) throw fail(0, 'network_error');
+      async upload(path, data, { ifMatch, ifNoneMatch } = {}) {
+        if (C.offline) throw fail(0, 'network');
         const cur = vault.get(path);
         if (ifMatch && (!cur || cur.etag !== ifMatch)) throw fail(412, 'precondition_failed');
         if (ifNoneMatch === '*' && cur) throw fail(412, 'precondition_failed');
@@ -90,22 +101,22 @@ function fakeCloud() {
         vault.set(path, f);
         return { path, etag: f.etag, uploaded: f.uploaded };
       },
-      async remove(path) {
+      async delete(path) {
         vault.delete(path);
         return { ok: true };
       },
       async share(path, { expiresIn }) {
         if (!vault.has(path)) throw fail(404, 'not_found');
-        return { url: `${C.hub}/s/token-for-${path}`, expiresAt: Math.floor(clock / 1000) + expiresIn };
+        return { url: `${C.hub}/s/token-for-${path}`, id: 's1', expiresAt: Math.floor(clock / 1000) + expiresIn };
       },
     },
   };
   return C;
 }
 
-const typeHub = (connect) => Promise.resolve({ connected: connect('usemycloud-hub.weaver.workers.dev') });
+const typeHub = (connect) => Promise.resolve({ connected: connect('weaver') });
 
-function provider(cloud = fakeCloud(), storage = freshStorage()) {
+function provider(storage = freshStorage(), cloud = fakeCloud(storage)) {
   return { P: create({ cloud, storage, askHub: typeHub, pushDelay: 0 }), cloud, storage };
 }
 
@@ -138,6 +149,7 @@ test('usemycloud: settings stay here when signed out, then go up on sign-in', as
   await P.signIn();
   assertEqual(P.isSignedIn(), true);
   assertEqual(P.user().email, 'usemycloud-hub.weaver.workers.dev');
+  assertEqual(P.user().name, "weaver's Personal Cloud");
   assertEqual(auth, ['usemycloud-hub.weaver.workers.dev']);
   assertEqual(cloud.rows.get('loom~3Al1').value, { shafts: 8 });
   assertEqual(P.status(), 'synced');
@@ -213,14 +225,27 @@ test('usemycloud: signing out while offline keeps what could not be sent', async
   assertEqual(cloud.rows.get('unsent').value, 2);
 });
 
-test('usemycloud: closing the consent window is a quiet cancel', async () => {
-  const cloud = fakeCloud();
-  cloud.connect = async () => { throw fail(0, 'popup_closed'); };
-  const { P } = provider(cloud);
-  const err = await P.signIn().catch((e) => e);
-  assertEqual(err.code, 'cancelled');
-  const none = create({ cloud, storage: freshStorage(), askHub: () => Promise.resolve(null) });
-  assertEqual((await none.signIn().catch((e) => e)).code, 'cancelled');
+test('usemycloud: closing the consent window or saying no is a quiet cancel', async () => {
+  for (const code of ['cancelled', 'denied']) {
+    const storage = freshStorage();
+    const cloud = fakeCloud(storage);
+    cloud.connect = async () => { throw fail(0, code); };
+    const { P } = provider(storage, cloud);
+    assertEqual((await P.signIn().catch((e) => e)).code, 'cancelled', code);
+  }
+  const storage = freshStorage();
+  const none = create({ cloud: fakeCloud(storage), storage, askHub: () => Promise.resolve(null) });
+  assertEqual((await none.signIn().catch((e) => e)).code, 'cancelled', 'closed the address dialog');
+});
+
+test('usemycloud: a remembered cloud that can no longer be found is asked for again', async () => {
+  const { P, cloud, storage } = provider();
+  await P.signIn();
+  await P.signOut();
+  assertEqual(cloud.lastHub, 'https://usemycloud-hub.weaver.workers.dev');
+  cloud.connect = async () => { throw fail(0, 'hub_not_found'); };
+  assertEqual((await P.signIn().catch((e) => e)).code, 'hub_not_found');
+  assertEqual(storage.getItem('usemycloud:hub'), null, 'forgotten');
 });
 
 test('usemycloud: My Projects saves, renames and lists through the provider', async () => {
@@ -247,7 +272,7 @@ test('usemycloud: a project changed on another computer in the same second is ke
   const name = 'project-Twill-towels-pconf.json';
   // Another computer writes; with 1.5 s steps its time may share our second, so only the etag shows it.
   const other = JSON.parse(cloud.vault.get(name).data);
-  await cloud.files.put(name, JSON.stringify({ ...other, notes: 'from the other computer' }));
+  await cloud.files.upload(name, JSON.stringify({ ...other, notes: 'from the other computer' }));
   store.put({ ...store.get('pconf'), notes: 'from here' });
   const r = await store.flush('pconf');
   assertEqual(r.where, 'copy');
@@ -315,8 +340,7 @@ test('usemycloud: the built-in AI asks for permission once, then answers', async
   assertEqual(cloud.connects.length, 2, 'not asked again');
   const answer = await P.ask('What should I weave?');
   assert(answer.startsWith('Try Y1'), answer);
-  assertEqual(cloud.asked[0].model, '@cf/meta/llama-3.1-8b-instruct');
-  assertEqual(cloud.asked[0].input.messages, [{ role: 'user', content: 'What should I weave?' }]);
+  assertEqual(cloud.asked[0], { input: [{ role: 'user', content: 'What should I weave?' }], maxTokens: 1024 });
 });
 
 test('usemycloud: saying no to AI is a quiet cancel, and signed out it refuses', async () => {
