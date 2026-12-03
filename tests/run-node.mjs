@@ -13,6 +13,7 @@ import './looms.test.js';
 import './drafts.test.js';
 import './projects.test.js';
 import './usemycloud.test.js';
+import './photo-move.test.js';
 
 const { total, failed, skipped } = await run(({ name, ok, error, skipped }) => {
   console.log(`${skipped ? 'skip' : ok ? 'ok  ' : 'FAIL'} ${name}${skipped ? ` (${skipped})` : ''}`);

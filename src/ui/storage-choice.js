@@ -2,10 +2,12 @@
 //
 // Everything this browser holds comes along: settings are copied into the new
 // provider's local format, and every draft and project is marked to be
-// uploaded to the new place on the next visit. Photos stay where they are (only
-// their file names are in the project), so the weaver is told that up front.
+// uploaded to the new place on the next visit. Photos are only in the old place
+// (projects hold their file names), so they're copied over afterwards, once the
+// weaver is signed in to the new one (see photo-move.js).
 
 import * as sync from './sync.js';
+import { planPhotoMove } from './photo-move.js';
 
 const SETTINGS = { teather: 'teather:i:', usemycloud: 'umc:i:' };
 const ENTRIES = ['loomination.myProjects.', 'loomination.myDrafts.'];
@@ -71,6 +73,7 @@ export function switchTo(id, { storage = localStorage, reload = () => location.r
   const from = sync.choice();
   if (id === from) return;
   copySettings(from, id, storage);
+  planPhotoMove(from, id, storage);
   markForUpload(storage);
   sync.setChoice(id);
   reload();

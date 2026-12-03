@@ -6,6 +6,7 @@
 import * as sync from './sync.js';
 import { log } from './debug.js';
 import { alternatives, switchTo } from './storage-choice.js';
+import { onPhotoMove, photoMoveState, signInToSource } from './photo-move.js';
 
 const statusText = (w) => ({
   'signed-out': 'Not signed in',
@@ -57,6 +58,7 @@ export function mountAccount(header) {
           <strong class="ldm-account-name"></strong>
           <small class="ldm-account-email"></small>
           <small class="ldm-account-status"></small>
+          <small class="ldm-account-photos" hidden></small>
           <a target="_blank" rel="noopener">Manage your saved data</a>
           <span data-switch></span>
           <button type="button" data-signout>Sign out</button>
@@ -79,14 +81,48 @@ export function mountAccount(header) {
     }
     switches.remove();
     showStatus(T.status());
+    showPhotoMove(photoMoveState());
   }
+
+  // Photos coming over from the place the weaver switched away from.
+  function showPhotoMove(s) {
+    const el = box.querySelector('.ldm-account-photos');
+    if (!el) return;
+    el.hidden = !s;
+    if (!s) return;
+    const from = sync.wordsFor(s.from) ?? { where: 'the old place', name: 'the old place' };
+    const count = `${s.total} photo file${s.total === 1 ? '' : 's'}`;
+    if (s.waiting === 'source') {
+      el.textContent = `${count} are still in ${from.where}. `;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `Sign in to ${from.name} to bring them over`;
+      b.addEventListener('click', () => {
+        const done = () => { b.disabled = false; };
+        b.disabled = true;
+        signInToSource().then(done, (err) => {
+          done();
+          if (err && !['cancelled', 'timeout'].includes(err.code)) alert(err.message || 'Sign-in did not finish.');
+        });
+      });
+      el.append(b);
+    } else if (s.error) {
+      el.textContent = `Copied ${s.done} of ${s.total} photo files from ${from.where}. ${s.error}`;
+    } else if (!s.waiting) {
+      el.textContent = `Copying photos from ${from.where}: ${s.done} of ${s.total}…`;
+    } else {
+      el.hidden = true;
+    }
+  }
+
+  onPhotoMove(showPhotoMove);
 
   // Keep the weaver's work somewhere else from now on (see storage-choice.js).
   function offerSwitch(other) {
     const ok = confirm(
       `Keep your drafts, projects and settings in ${other.words.where} instead of ${w.where}?\n\n` +
-        `What's in this browser comes along and is saved there once you sign in. ` +
-        `Photos already in ${w.where} stay there.`,
+        `What's in this browser comes along and is saved there once you sign in, ` +
+        `and your project photos are copied over from ${w.where}.`,
     );
     if (ok) switchTo(other.id);
   }

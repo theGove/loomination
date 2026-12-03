@@ -20,6 +20,7 @@ import { adoptFromUrl } from './ui/page-draft.js';
 import * as sync from './ui/sync.js';
 import * as debug from './ui/debug.js';
 import { mountAccount } from './ui/account.js';
+import { resumePhotoMove } from './ui/photo-move.js';
 
 const defaults = {
   libraryBase: new URL('../library/', import.meta.url).href,
@@ -84,6 +85,10 @@ debug.log('page', 'waiting for the first sync');
 const t0 = performance.now();
 await sync.ready(3000);
 debug.log('page', `first sync wait over after ${Math.round(performance.now() - t0)} ms`);
+// After switching where work is kept, project photos are copied over in the
+// background once the weaver is signed in to the new place (and again on sign-in).
+resumePhotoMove();
+sync.provider()?.onAuthChange?.(() => resumePhotoMove());
 
 for (const el of document.querySelectorAll('[data-loomination]')) {
   const mount = views[el.dataset.loomination];

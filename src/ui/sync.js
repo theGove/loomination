@@ -67,6 +67,26 @@ function P() {
  */
 export const loaded = (ms = 2000) => chosen().load(ms);
 
+/**
+ * Another provider than the one in use, opened alongside it (to copy photos
+ * out of the place the weaver switched away from). Resolves to null when it
+ * can't be loaded here. The provider in use is returned as is.
+ */
+export async function openProvider(id) {
+  if (id === choice()) return P();
+  const p = PROVIDERS[id];
+  if (!p) return null;
+  try {
+    await p.load();
+    return p.create();
+  } catch {
+    return null;
+  }
+}
+
+/** How another provider names itself ("your Google Drive", …). */
+export const wordsFor = (id) => PROVIDERS[id]?.words ?? null;
+
 /** True when the provider loaded, so syncing and sign-in are available. */
 export const available = () => !!P();
 
