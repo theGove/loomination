@@ -67,6 +67,12 @@ if (header) {
 }
 await sync.loaded(2000);
 debug.watchSync(sync.provider());
+// The menu's "Manage my data" link points at Teather; follow the weaver's choice.
+for (const a of document.querySelectorAll('a[href*="teather.technologylearningcompany.com/manage"]')) {
+  const url = sync.words().manageUrl;
+  if (url) a.href = url;
+  else (a.closest('li') ?? a).remove();
+}
 if (header) {
   try {
     mountAccount(header);

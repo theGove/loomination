@@ -5,6 +5,7 @@
 
 import * as sync from './sync.js';
 import { log } from './debug.js';
+import { alternatives, switchTo } from './storage-choice.js';
 
 const statusText = (w) => ({
   'signed-out': 'Not signed in',
@@ -39,6 +40,22 @@ export function mountAccount(header) {
       btn.textContent = w.save;
       btn.title = `Keep your saved drafts and settings in ${w.where.replace(/^your /, 'your own ')}, so they follow you to any computer.`;
       btn.addEventListener('click', signIn);
+      for (const other of alternatives()) {
+        const alt = document.createElement('button');
+        alt.type = 'button';
+        alt.className = 'ldm-account-other';
+        alt.textContent = `or ${other.words.name}`;
+        alt.title = `Keep your work in ${other.words.where} instead`;
+        alt.addEventListener('click', () => {
+          const ok = confirm(
+            `Keep your drafts, projects and settings in ${other.words.where} instead of ${w.where}?\n\n` +
+              `What's in this browser comes along and is saved there once you sign in. ` +
+              `Photos already in ${w.where} stay there.`,
+          );
+          if (ok) switchTo(other.id);
+        });
+        box.append(alt);
+      }
       return;
     }
     box.innerHTML = `<details>

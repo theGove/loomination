@@ -9,8 +9,9 @@
 // local format Teather uses, so nothing is lost and it syncs on a later visit.
 
 import * as teather from './providers/teather.js';
+import * as usemycloud from './providers/usemycloud.js';
 
-const PROVIDERS = { teather };
+const PROVIDERS = { teather, usemycloud };
 const DEFAULT = 'teather';
 const CHOICE = 'loomination.provider';
 const ITEM = 'teather:i:'; // Teather's stable v1 local format: {value, updatedAt}
@@ -29,6 +30,23 @@ export function choice() {
 }
 
 const chosen = () => PROVIDERS[choice()];
+
+/** Every provider a weaver can choose: [{ id, words }]. */
+export const providers = () => Object.values(PROVIDERS).map((p) => ({ id: p.id, words: p.words }));
+
+/**
+ * Remember a different provider for this browser. Takes effect on the next
+ * page load (see storage-choice.js, which also carries the weaver's data over).
+ */
+export function setChoice(id) {
+  if (!PROVIDERS[id]) throw new Error(`Unknown storage provider: ${id}`);
+  try {
+    if (id === DEFAULT) localStorage.removeItem(CHOICE);
+    else localStorage.setItem(CHOICE, id);
+  } catch {
+    // storage unavailable: stays on the default
+  }
+}
 
 function P() {
   if (!started) {
