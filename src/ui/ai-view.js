@@ -12,7 +12,7 @@ import { createLibrary } from './library-data.js';
 import { listLooms, loadLoom, chooseLoom, loomOptions } from './loom-profile.js';
 import { chooseDraft, setNotice } from './saved-drafts.js';
 import { paintThumbnail } from './draft-view.js';
-import { escapeHtml } from './html.js';
+import { escapeHtml, working } from './html.js';
 import * as sync from './sync.js';
 
 const KEY = 'ai';
@@ -25,6 +25,14 @@ const DEFAULTS = {
   maxDrafts: 40,
   reply: '',
 };
+
+const CLOUD_DRAFTS = 20; // library drafts sent to the Personal Cloud's small model
+
+/** True when the weaver's storage has a built-in AI and they're signed in. */
+function canAskCloud() {
+  const T = sync.provider();
+  return !!(T && T.ask && T.isSignedIn());
+}
 
 function load() {
   const saved = sync.get(KEY);
@@ -88,6 +96,10 @@ export function mountAiHelper(root, { libraryBase, designerUrl, loomUrl, coneUrl
         <span class="ldm-copied" aria-live="polite"></span>
       </div>
       <details><summary>Show the prompt</summary><textarea class="ldm-prompt" rows="14" readonly></textarea></details>
+      ${canAskCloud() ? `<div class="ldm-row ldm-ask-cloud">
+        <button type="button" data-act="ask-cloud">Ask my Personal Cloud instead</button>
+        <span class="ldm-hint" data-ask-note aria-live="polite">Its small built-in AI answers right here. It's much less capable than ChatGPT, Claude or Gemini, so check what it suggests.</span>
+      </div>` : ''}
     </section>
     <section class="ldm-step">
       <h2><span>5</span> Paste the AI's answer</h2>
@@ -167,6 +179,9 @@ export function mountAiHelper(root, { libraryBase, designerUrl, loomUrl, coneUrl
     } else if (act === 'check') {
       checkReply();
       return;
+    } else if (act === 'ask-cloud') {
+      askCloud(e.target.closest('[data-act]'));
+      return;
     } else {
       return;
     }
@@ -216,6 +231,39 @@ export function mountAiHelper(root, { libraryBase, designerUrl, loomUrl, coneUrl
       promptBox.select();
       note.textContent = 'Select-all and copy the prompt below (your browser blocked automatic copying).';
     }
+  }
+
+  // Let the weaver's Personal Cloud answer. Its model is small, so it gets
+  // fewer library drafts, and its answer is pasted and checked like any other.
+  function askCloud(btn) {
+    const T = sync.provider();
+    const note = $('[data-ask-note]');
+    const allowed = T.allowAi(); // still inside the click: may open the consent window
+    const done = working(btn, 'Asking…');
+    note.textContent = 'Waiting for permission to use AI…';
+    allowed
+      .then(async () => {
+        note.textContent = 'Your Personal Cloud is thinking. This can take a minute…';
+        await ready;
+        const picked = state.maxDrafts ? selectCandidates(candidates, loom, { limit: Math.min(state.maxDrafts, CLOUD_DRAFTS) }) : [];
+        const answer = await T.ask(buildPrompt({ loom, stash: stashForAi(), goal: state.goal, candidates: picked, books }));
+        if (!answer.trim()) throw new Error('It sent back an empty answer.');
+        replyBox.value = answer;
+        state.reply = answer;
+        save(state);
+        note.textContent = 'Its answer is in step 5 and has been checked.';
+        await checkReply();
+        replyBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      })
+      .catch((err) => {
+        note.textContent = {
+          cancelled: 'Not asked: AI wasn’t allowed.',
+          ai_not_enabled: 'AI isn’t turned on in your Personal Cloud. Copy the prompt into any chat AI instead.',
+          ai_daily_limit: 'Your Personal Cloud’s AI allowance for today is used up. Copy the prompt into any chat AI instead.',
+          network_error: 'Your Personal Cloud couldn’t be reached. Check your connection and try again.',
+        }[err?.code] ?? `It couldn’t answer: ${err?.message ?? err}`;
+      })
+      .finally(done);
   }
 
   // --- Checking the reply ------------------------------------------------------

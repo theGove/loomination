@@ -9,6 +9,8 @@
 // files.list() returns [{name, modifiedTime}] for the top level only; get()
 // returns a Blob and throws {status: 404}; put(name, data, {contentType,
 // ifUnmodifiedSince}) throws {status: 412} when the file changed since.
+// Optional: share(name, data, {contentType, expiresIn}) -> {url, expiresAt},
+// a public download link (Teather doesn't offer one).
 
 export const id = 'teather';
 

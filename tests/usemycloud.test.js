@@ -35,15 +35,27 @@ function fakeCloud() {
     offline: false,
     vault,
     rows,
+    scopes: [],
+    connects: [],
+    asked: [],
     isConnected: () => !!C.hub,
     onChange: (fn) => fns.add(fn),
-    async connect({ hub }) {
-      C.hub = `https://${hub}`;
+    async connect({ hub, scopes = ['data'] }) {
+      C.connects.push(scopes);
+      C.scopes = scopes;
+      C.hub = hub.startsWith('https://') ? hub : `https://${hub}`;
       fns.forEach((f) => f({ connected: true }));
     },
     disconnect() {
       C.hub = null;
       fns.forEach((f) => f({ connected: false }));
+    },
+    ai: {
+      async run(model, input) {
+        if (!C.scopes.includes('ai')) throw fail(403, 'scope_required');
+        C.asked.push({ model, input });
+        return { model, result: { response: 'Try Y1 in a 2/2 twill.\n```json\n{"recommendations": []}\n```' } };
+      },
     },
     data: {
       async listAll() {
@@ -81,6 +93,10 @@ function fakeCloud() {
       async remove(path) {
         vault.delete(path);
         return { ok: true };
+      },
+      async share(path, { expiresIn }) {
+        if (!vault.has(path)) throw fail(404, 'not_found');
+        return { url: `${C.hub}/s/token-for-${path}`, expiresAt: Math.floor(clock / 1000) + expiresIn };
       },
     },
   };
@@ -275,6 +291,40 @@ test('usemycloud: My drafts saves .wif files through the provider', async () => 
   assertEqual(where, 'drive');
   assertEqual([...cloud.vault.keys()], [`draft-Rosepath-${id}.wif`]);
   assertEqual((await drafts.list()).map((x) => x.title), ['Rosepath']);
+});
+
+test('usemycloud: share stores the file and returns a 30-day link', async () => {
+  const { P, cloud } = provider();
+  await P.signIn();
+  const link = await P.share('shared/blue-towels-p1.html', '<html>sheet</html>', { contentType: 'text/html' });
+  assertEqual(cloud.vault.get('shared/blue-towels-p1.html').data, '<html>sheet</html>');
+  assert(link.url.includes('/s/'), link.url);
+  assertEqual(link.expiresAt - Math.floor(Date.parse(cloud.vault.get('shared/blue-towels-p1.html').uploaded) / 1000) >= 30 * 86400 - 2, true);
+  // Shared files aren't mistaken for projects or drafts.
+  assertEqual((await P.files.list()).length, 0);
+});
+
+test('usemycloud: the built-in AI asks for permission once, then answers', async () => {
+  const { P, cloud } = provider();
+  await P.signIn();
+  assertEqual(cloud.connects, [['data', 'files']], 'files and data only at sign-in');
+  await P.allowAi();
+  assertEqual(cloud.connects[1], ['data', 'files', 'ai'], 'reconnected with AI added');
+  assertEqual(cloud.hub, 'https://usemycloud-hub.weaver.workers.dev', 'same hub');
+  await P.allowAi();
+  assertEqual(cloud.connects.length, 2, 'not asked again');
+  const answer = await P.ask('What should I weave?');
+  assert(answer.startsWith('Try Y1'), answer);
+  assertEqual(cloud.asked[0].model, '@cf/meta/llama-3.1-8b-instruct');
+  assertEqual(cloud.asked[0].input.messages, [{ role: 'user', content: 'What should I weave?' }]);
+});
+
+test('usemycloud: saying no to AI is a quiet cancel, and signed out it refuses', async () => {
+  const { P, cloud } = provider();
+  assertEqual((await P.allowAi().catch((e) => e)).code, 'not_connected');
+  await P.signIn();
+  cloud.connect = async () => { throw fail(403, 'denied'); };
+  assertEqual((await P.allowAi().catch((e) => e)).code, 'cancelled');
 });
 
 test('usemycloud: switching providers carries settings and marks drafts and projects for upload', () => {

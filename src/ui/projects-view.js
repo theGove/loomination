@@ -15,7 +15,7 @@ import { localDrafts } from './my-drafts.js';
 import { loadCurrent, loadCurrentId, chooseDraft, setCurrentProject, setNotice } from './saved-drafts.js';
 import { paintThumbnail } from './draft-view.js';
 import { preparePhoto, imageFiles } from './photo.js';
-import { projectDocument, bookDocument, printDocument, downloadDocument, draftImages } from './project-export.js';
+import { projectDocument, bookDocument, printDocument, downloadDocument, draftImages, canShare, shareDocument, showShareLink } from './project-export.js';
 import { inches, day, projectSheetHtml, SHEET_CSS } from './project-sheet.js';
 import { escapeHtml as e, working, whileWorking } from './html.js';
 import * as sync from './sync.js';
@@ -152,6 +152,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
         <div class="ldm-row">
           <button type="button" class="ldm-primary" data-act="book-print">Print / Save as PDF</button>
           <button type="button" data-act="book-html">Download HTML</button>
+          ${canShare() ? '<button type="button" data-act="book-share" title="A link anyone can use to download the book">Share a link</button>' : ''}
         </div>
         <p class="ldm-hint" data-book-note></p>
       </form>
@@ -241,8 +242,9 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
         form.hidden = !form.hidden;
         if (!form.hidden) form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       },
-      'book-print': () => makeBook(true),
-      'book-html': () => makeBook(false),
+      'book-print': () => makeBook('print'),
+      'book-html': () => makeBook('html'),
+      'book-share': () => makeBook('share'),
     };
     const onListClick = (ev) => {
       const b = ev.target.closest('[data-act]');
@@ -250,7 +252,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
     };
     root.addEventListener('click', onListClick);
 
-    async function makeBook(print) {
+    async function makeBook(mode) {
       const form = $('.ldm-proj-book');
       const bookNote = form.querySelector('[data-book-note]');
       const statuses = [...form.querySelectorAll('[name=status]:checked')].map((i) => i.value);
@@ -265,7 +267,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
       const photos = form.photos.value;
       const title = form.title.value.trim() || 'My Weaving Projects';
       form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-      const doneButton = working(form.querySelector(`[data-act=${print ? 'book-print' : 'book-html'}]`));
+      const doneButton = working(form.querySelector(`[data-act=book-${mode}]`));
       const doneNote = working(bookNote);
       bookNote.textContent = `Putting together ${list.length} project${list.length === 1 ? '' : 's'}…`;
       try {
@@ -275,12 +277,19 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
           allPhotos: photos === 'all',
           onPhoto: (done, total) => { bookNote.textContent = `Fetching photos ${done} of ${total}…`; },
         });
-        if (print) printDocument(html);
-        else downloadDocument(title, html);
-        doneNote();
-        bookNote.textContent = print
-          ? 'In the print window, choose “Save as PDF” as the printer to keep a PDF.'
-          : 'Downloaded. Open the file in any browser to read or print it.';
+        if (mode === 'share') {
+          bookNote.textContent = 'Saving the book for sharing…';
+          const link = await shareDocument(title, html, { key: 'book' });
+          doneNote();
+          await showShareLink(bookNote, link, 'the book');
+        } else {
+          if (mode === 'print') printDocument(html);
+          else downloadDocument(title, html);
+          doneNote();
+          bookNote.textContent = mode === 'print'
+            ? 'In the print window, choose “Save as PDF” as the printer to keep a PDF.'
+            : 'Downloaded. Open the file in any browser to read or print it.';
+        }
         if (photos !== 'none' && !store.signedIn() && list.some((p) => p.photos.length)) bookNote.textContent += ` Photos were left out: sign in with “${sync.words().save}” to include them.`;
       } catch (err) {
         doneNote();
@@ -382,6 +391,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
           <div class="ldm-actions">
             <button type="button" data-act="print">Print / Save as PDF</button>
             <button type="button" data-act="html">Download HTML</button>
+            ${canShare() ? '<button type="button" data-act="share" title="A link anyone can use to download this project sheet">Share a link</button>' : ''}
             <button type="button" data-act="delete">Delete</button>
           </div>
         </header>
@@ -698,10 +708,13 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
 
     const actions = {
       async print(btn) {
-        await whileWorking(btn, () => exportDoc(true));
+        await whileWorking(btn, () => exportDoc('print'));
       },
       async html(btn) {
-        await whileWorking(btn, () => exportDoc(false));
+        await whileWorking(btn, () => exportDoc('html'));
+      },
+      async share(btn) {
+        await whileWorking(btn, () => exportDoc('share'));
       },
       async delete(btn) {
         if (!confirm(`Delete “${project.title || 'this project'}”${project.photos.length ? ` and its ${project.photos.length} photo${project.photos.length === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
@@ -795,17 +808,24 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
       sync.set(WARP_PLAN_KEY, { ...withWarpDefaults(p.snapshot.warpPlan), onHand });
     }
 
-    async function exportDoc(print) {
+    async function exportDoc(mode) {
       const note = root.querySelector('[data-export-note]');
       const done = working(note, 'Preparing the project sheet…');
       try {
         const html = await projectDocument(project, store, {
           onPhoto: (done, total) => { note.textContent = `Fetching photos ${done} of ${total}…`; },
         });
-        if (print) printDocument(html);
+        if (mode === 'share') {
+          note.textContent = 'Saving the sheet for sharing…';
+          const link = await shareDocument(project.title, html, { key: project.id });
+          done();
+          await showShareLink(note, link, 'this project sheet');
+          return;
+        }
+        if (mode === 'print') printDocument(html);
         else downloadDocument(project.title, html);
         done();
-        note.textContent = print ? 'In the print window, choose “Save as PDF” as the printer to keep a PDF.' : 'Downloaded. Open the file in any browser to read or print it.';
+        note.textContent = mode === 'print' ? 'In the print window, choose “Save as PDF” as the printer to keep a PDF.' : 'Downloaded. Open the file in any browser to read or print it.';
         if (project.photos.length && !store.signedIn()) note.textContent += ' Photos were left out: sign in to include them.';
       } catch (err) {
         done();

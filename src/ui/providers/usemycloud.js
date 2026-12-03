@@ -17,6 +17,7 @@ const ETAGS = 'umc:etags'; // file name -> {modifiedTime, etag} as last seen
 const HUB = 'loomination.umc.hub'; // the hub address, kept after signing out
 const SCOPES = ['data', 'files'];
 const COLLECTION = 'settings';
+const AI_MODEL = '@cf/meta/llama-3.1-8b-instruct'; // the hub's small built-in text model
 
 let active = null; // the cloud of the provider made on this page, for words.manageUrl
 
@@ -343,6 +344,34 @@ export function create({ cloud = createCloud(), storage, askHub = askHubDialog, 
     keys: () => localKeys().filter((k) => readItem(k)?.value !== null),
     onChange: (fn) => (changeFns.add(fn), () => changeFns.delete(fn)),
     ready: () => first,
+    /**
+     * Store a file and make a public download link for it (60 s to 30 days).
+     * Only some providers can do this; views check for it before offering.
+     */
+    async share(name, data, { contentType, expiresIn = 30 * 86400 } = {}) {
+      await cloud.files.put(name, data, { contentType });
+      return cloud.files.share(name, { expiresIn });
+    },
+    /**
+     * Make sure this site may use the hub's AI. Call it straight from a click:
+     * if the weaver hasn't allowed AI yet, the consent window opens now.
+     */
+    allowAi() {
+      if (!cloud.isConnected()) return Promise.reject(Object.assign(new Error('Sign in first.'), { code: 'not_connected' }));
+      if (cloud.scopes.includes('ai')) return Promise.resolve();
+      return cloud.connect({ hub: cloud.hub, scopes: [...SCOPES, 'ai'] }).then(
+        () => undefined,
+        (err) => {
+          if (['popup_closed', 'denied'].includes(err?.code)) err.code = 'cancelled';
+          throw err;
+        },
+      );
+    },
+    /** Ask the hub's built-in AI; resolves to its answer as text. */
+    async ask(prompt, { maxTokens = 1024 } = {}) {
+      const r = await cloud.ai.run(AI_MODEL, { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens });
+      return String(r?.result?.response ?? '');
+    },
     /** Send waiting setting changes now (e.g. before leaving the page). */
     flush: () => push().catch(failed),
     /** Fetch newer settings from the hub and send this browser's. */

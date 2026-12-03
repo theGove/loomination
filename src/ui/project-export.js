@@ -1,6 +1,7 @@
 // Turning projects into documents: the images a sheet needs (drawdown, draft,
 // photos as data URLs), printing through the browser's dialog (where "Save as
-// PDF" is one of the printers), and downloading a standalone .html file.
+// PDF" is one of the printers), downloading a standalone .html file, and
+// sharing one as a link when the weaver's storage can (their Personal Cloud).
 
 import { toWif } from '../core/wif.js';
 import { coverPhoto } from '../core/project.js';
@@ -10,6 +11,7 @@ import { shrinkPhoto, blobToDataUrl } from './photo.js';
 import { downloadBlob } from './html.js';
 import { slugify } from './slug.js';
 import { log } from './debug.js';
+import * as sync from './sync.js';
 
 // Drafts bigger than this print as a drawdown only; the full draft (threading,
 // tie-up, treadling) would be unreadably small on a page.
@@ -94,6 +96,42 @@ export function printDocument(html) {
     });
   }, { once: true });
   frame.srcdoc = html;
+}
+
+/** True when the weaver's storage can make a public link (and they're signed in). */
+export function canShare() {
+  const T = sync.provider();
+  return !!(T && T.share && T.isSignedIn());
+}
+
+/**
+ * Put a standalone document in the weaver's storage and return a public link
+ * to download it: { url, expiresAt }. Sharing the same thing again replaces
+ * the file, so older links get the newer version until they expire.
+ */
+export async function shareDocument(title, html, { key = '' } = {}) {
+  if (!canShare()) throw new Error(`Sharing needs ${sync.words().where}, signed in.`);
+  const name = `shared/${slugify(title) || 'weaving-project'}${key ? `-${key}` : ''}.html`;
+  return sync.provider().share(name, new Blob([html], { type: 'text/html' }), { contentType: 'text/html' });
+}
+
+/** Show a share link in a note, copied to the clipboard when the browser allows. */
+export async function showShareLink(note, { url, expiresAt }, what) {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(url);
+    copied = true;
+  } catch {
+    // Not allowed here: the weaver can copy it from the note.
+  }
+  const until = new Date(expiresAt * 1000).toLocaleDateString();
+  note.textContent = `Anyone with this link can download ${what} until ${until}${copied ? ' (copied)' : ''}: `;
+  const a = document.createElement('a');
+  a.href = url;
+  a.textContent = url.length > 60 ? `${url.slice(0, 57)}…` : url;
+  a.rel = 'noopener';
+  a.title = url;
+  note.append(a);
 }
 
 export function downloadDocument(title, html) {
