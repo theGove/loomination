@@ -1,21 +1,24 @@
-// "Save to Google Drive" in the site header. Signing in through Teather keeps
-// My drafts and settings in the weaver's own Google Drive, so they follow them
-// to any computer. Signed in, it shows their picture, sync status and a menu.
+// "Save to Google Drive" (or the chosen provider's equivalent) in the site
+// header. Signing in keeps My drafts and settings in the weaver's own storage,
+// so they follow them to any computer. Signed in, it shows their picture, sync
+// status and a menu.
 
 import * as sync from './sync.js';
 import { log } from './debug.js';
 
-const STATUS_TEXT = {
+const statusText = (w) => ({
   'signed-out': 'Not signed in',
-  syncing: 'Saving to your Google Drive…',
-  synced: 'Saved in your Google Drive',
+  syncing: `Saving to ${w.where}…`,
+  synced: `Saved in ${w.where}`,
   offline: 'Offline. Changes will save when you reconnect.',
-  error: "Couldn't reach your Google Drive. Changes are kept here and will be retried.",
-};
+  error: `Couldn't reach ${w.where}. Changes are kept here and will be retried.`,
+});
 
 export function mountAccount(header) {
-  const T = sync.teatherApi();
+  const T = sync.provider();
   if (!T) return;
+  const w = T.words;
+  const STATUS_TEXT = statusText(w);
 
   const box = document.createElement('div');
   box.className = 'ldm-account';
@@ -31,9 +34,11 @@ export function mountAccount(header) {
   function render() {
     const user = T.user();
     if (!user) {
-      box.innerHTML = `<button type="button" class="ldm-account-signin"
-        title="Keep your saved drafts and settings in your own Google Drive, so they follow you to any computer.">Save to Google Drive</button>`;
-      box.querySelector('button').addEventListener('click', signIn);
+      box.innerHTML = '<button type="button" class="ldm-account-signin"></button>';
+      const btn = box.querySelector('button');
+      btn.textContent = w.save;
+      btn.title = `Keep your saved drafts and settings in ${w.where.replace(/^your /, 'your own ')}, so they follow you to any computer.`;
+      btn.addEventListener('click', signIn);
       return;
     }
     box.innerHTML = `<details>
@@ -42,10 +47,13 @@ export function mountAccount(header) {
           <strong class="ldm-account-name"></strong>
           <small class="ldm-account-email"></small>
           <small class="ldm-account-status"></small>
-          <a href="https://teather.technologylearningcompany.com/manage?site=loomination.org" target="_blank" rel="noopener">Manage your saved data</a>
+          <a target="_blank" rel="noopener">Manage your saved data</a>
           <button type="button" data-signout>Sign out</button>
         </div>
       </details>`;
+    const manage = box.querySelector('.ldm-account-menu a');
+    if (w.manageUrl) manage.href = w.manageUrl;
+    else manage.remove();
     box.querySelector('img').src = T.pictureUrl(56);
     box.querySelector('.ldm-account-name').textContent = user.name || user.email;
     box.querySelector('.ldm-account-email').textContent = user.name ? user.email : '';
@@ -64,7 +72,7 @@ export function mountAccount(header) {
     btn.disabled = true;
     btn.textContent = 'Signing in…';
     btn.classList.add('ldm-working');
-    // If the weaver closes the Google window, let them try again.
+    // If the weaver closes the sign-in window, let them try again.
     const retry = setTimeout(() => {
       if (!T.user()) render();
     }, 4000);
@@ -73,7 +81,7 @@ export function mountAccount(header) {
       await T.signIn();
       clearTimeout(retry);
       if (sawRemote) {
-        log('sync', 'signed in; reloading to show the data from Drive');
+        log('sync', `signed in; reloading to show the data from ${w.name}`);
         location.reload();
       }
       else render();
@@ -85,7 +93,7 @@ export function mountAccount(header) {
   }
 
   async function signOut() {
-    if (!confirm('Sign out? Your drafts and settings stay in your Google Drive, and are removed from this browser.')) return;
+    if (!confirm(`Sign out? Your drafts and settings stay in ${w.where}, and are removed from this browser.`)) return;
     await T.signOut();
     location.reload();
   }

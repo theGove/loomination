@@ -78,7 +78,7 @@ const localStore = {
  * teather() returns the Teather API ({isSignedIn(), files}) or null.
  * Exposed as a factory so tests can pass a fake.
  */
-export function createMyDrafts({ teather = () => sync.teatherApi(), store = localStore } = {}) {
+export function createMyDrafts({ teather = () => sync.provider(), store = localStore } = {}) {
   const signedIn = () => {
     const T = teather();
     return T && T.isSignedIn() ? T : null;
@@ -201,7 +201,7 @@ export function createMyDrafts({ teather = () => sync.teatherApi(), store = loca
           await uploadPending(T);
           await refresh(T);
         } catch (err) {
-          log('drafts', `could not check Google Drive: ${err?.message ?? err}`);
+          log('drafts', `could not check ${sync.words().name}: ${err?.message ?? err}`);
         }
       }
       return local();

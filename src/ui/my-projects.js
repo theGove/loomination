@@ -86,7 +86,7 @@ const photoFiles = (project) => project.photos.flatMap((ph) => [ph.file, ph.thum
  * teather() returns the Teather API ({isSignedIn(), files}) or null.
  * Exposed as a factory so tests can pass a fake.
  */
-export function createMyProjects({ teather = () => sync.teatherApi(), store = localStore } = {}) {
+export function createMyProjects({ teather = () => sync.provider(), store = localStore } = {}) {
   const signedIn = () => {
     const T = teather();
     return T && T.isSignedIn() ? T : null;
@@ -247,7 +247,7 @@ export function createMyProjects({ teather = () => sync.teatherApi(), store = lo
           await uploadPending(T);
           await refresh(T);
         } catch (err) {
-          log('projects', `could not check Google Drive: ${err?.message ?? err}`);
+          log('projects', `could not check ${sync.words().name}: ${err?.message ?? err}`);
         }
       }
       return local();
@@ -306,7 +306,7 @@ export function createMyProjects({ teather = () => sync.teatherApi(), store = lo
      */
     async uploadPhoto(projectId, { full, thumb }, { id = Math.random().toString(36).slice(2, 9), caption = '', takenAt = Date.now() } = {}) {
       const T = signedIn();
-      if (!T) throw new Error('Sign in with "Save to Google Drive" to add photos.');
+      if (!T) throw new Error(`Sign in with "${sync.words().save}" to add photos.`);
       const file = photoFileName(projectId, id);
       const small = photoFileName(projectId, id, true);
       await T.files.put(file, full, { contentType: 'image/jpeg' });

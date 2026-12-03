@@ -1,52 +1,62 @@
-// Saved settings and "My drafts", synced to the weaver's own Google Drive through
-// Teather (https://teather.technologylearningcompany.com) when they sign in.
+// Saved settings, My drafts and My Projects, kept in the weaver's own storage
+// when they sign in. Where that is depends on the storage provider (see
+// providers/teather.js for the shape every provider has). Google Drive through
+// Teather is the default; the weaver's choice is remembered in this browser.
 //
-// Pages load teather.js with `async`, so a slow teather.technologylearningcompany.com can't stall
-// the page; main.js waits for it briefly (loaded()) before any view mounts. If it
-// didn't load in time (offline, slow, blocked, embedded in a blog), everything
-// works from this browser alone: we read and write the same local format Teather
-// uses, so nothing is lost and it syncs on the next visit where Teather loads.
+// A provider may load slowly or not at all (offline, blocked, embedded in a
+// blog); main.js waits for it briefly (loaded()) before any view mounts. Without
+// one, everything works from this browser alone: we read and write the same
+// local format Teather uses, so nothing is lost and it syncs on a later visit.
 
+import * as teather from './providers/teather.js';
+
+const PROVIDERS = { teather };
+const DEFAULT = 'teather';
+const CHOICE = 'loomination.provider';
 const ITEM = 'teather:i:'; // Teather's stable v1 local format: {value, updatedAt}
-let teather = null;
+let current = null;
 let started = false;
 
-function T() {
+/** The id of the provider this browser uses ("teather" unless the weaver chose another). */
+export function choice() {
+  try {
+    const c = localStorage.getItem(CHOICE);
+    if (c && PROVIDERS[c]) return c;
+  } catch {
+    // storage unavailable
+  }
+  return DEFAULT;
+}
+
+const chosen = () => PROVIDERS[choice()];
+
+function P() {
   if (!started) {
     started = true;
-    const t = typeof window !== 'undefined' ? window.Teather : null;
-    if (t) {
-      try {
-        // Batch typing (AI notes, warp plan) into one Drive write every few seconds.
-        t.init({ pushDelay: 3000 });
-        teather = t;
-      } catch {
-        teather = null;
-      }
+    try {
+      current = chosen().create();
+    } catch {
+      current = null;
     }
   }
-  return teather;
+  return current;
 }
 
 /**
- * Wait up to `ms` for the page's teather.js tag to load. After that the page
+ * Wait up to `ms` for the provider's script to load. After that the page
  * carries on without syncing; changes made meanwhile are kept in this browser
  * and sync on the next visit.
  */
-export function loaded(ms = 2000) {
-  if (typeof window === 'undefined' || window.Teather) return Promise.resolve();
-  const tag = document.querySelector('script[src*="teather"]');
-  if (!tag) return Promise.resolve();
-  return new Promise((resolve) => {
-    tag.addEventListener('load', resolve, { once: true });
-    tag.addEventListener('error', resolve, { once: true });
-    setTimeout(resolve, ms);
-  });
-}
+export const loaded = (ms = 2000) => chosen().load(ms);
 
-/** True when Teather loaded, so syncing and sign-in are available. */
-export const available = () => !!T();
-export const teatherApi = () => T();
+/** True when the provider loaded, so syncing and sign-in are available. */
+export const available = () => !!P();
+
+/** The storage provider, or null when it didn't load. */
+export const provider = () => P();
+
+/** How to name the weaver's storage ("your Google Drive", "Sign in with Google", …), loaded or not. */
+export const words = () => chosen().words;
 
 function readLocal(key) {
   try {
@@ -67,14 +77,14 @@ function writeLocal(key, item) {
 }
 
 export function get(key, fallback = undefined) {
-  const t = T();
+  const t = P();
   if (t) return t.get(key, fallback);
   const item = readLocal(key);
   return item && item.value !== null && item.value !== undefined ? item.value : fallback;
 }
 
 export function set(key, value) {
-  const t = T();
+  const t = P();
   if (t) return t.set(key, value);
   const prev = readLocal(key);
   writeLocal(key, { value: value ?? null, updatedAt: Math.max(Date.now(), prev ? prev.updatedAt + 1 : 0) });
@@ -84,7 +94,7 @@ export const remove = (key) => set(key, null);
 
 /** Keys that start with `prefix` and hold a value. */
 export function keys(prefix = '') {
-  const t = T();
+  const t = P();
   if (t) return t.keys().filter((k) => k.startsWith(prefix));
   const out = [];
   try {
@@ -104,13 +114,13 @@ export function keys(prefix = '') {
 
 /** fn({key, value, source}); returns an unsubscribe function. */
 export function onChange(fn) {
-  const t = T();
+  const t = P();
   return t ? t.onChange(fn) : () => {};
 }
 
 /** Wait for the first sync after page load, but never longer than `ms`. */
 export function ready(ms = 3000) {
-  const t = T();
+  const t = P();
   if (!t) return Promise.resolve();
   return Promise.race([t.ready(), new Promise((r) => setTimeout(r, ms))]);
 }

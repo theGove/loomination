@@ -92,14 +92,14 @@ function storageSummary() {
   }
 }
 
-/** Log calls to Teather's server and its sign-in and sync events. */
+/** Log the storage provider's sign-in and sync events. */
 export function watchSync(T) {
   if (!T) {
-    log('sync', 'Teather not loaded: working from this browser only');
+    log('sync', 'storage provider not loaded: working from this browser only');
     return;
   }
   const user = T.user();
-  log('sync', `Teather loaded, ${user ? 'signed in' : 'signed out'}, status ${T.status()}`);
+  log('sync', `${T.id} loaded, ${user ? 'signed in' : 'signed out'}, status ${T.status()}`);
   T.onStatus((s) => log('sync', `status ${s}`));
   T.onAuthChange((u) => log('sync', u ? 'signed in' : 'signed out'));
   // Changes from Drive arrive one item at a time; note them in bursts.

@@ -66,7 +66,7 @@ if (header) {
   }
 }
 await sync.loaded(2000);
-debug.watchSync(sync.teatherApi());
+debug.watchSync(sync.provider());
 if (header) {
   try {
     mountAccount(header);

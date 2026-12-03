@@ -13,11 +13,12 @@ import * as E from '../core/edits.js';
 import { createStore } from './store.js';
 import { layoutDraft, paintDraft, hitTest } from './draft-view.js';
 import * as saved from './saved-drafts.js';
-import { teatherApi } from './sync.js';
+import * as sync from './sync.js';
 import { timed } from './debug.js';
 import { downloadBlob, working } from './html.js';
 
-const isSignedIn = () => !!teatherApi()?.isSignedIn();
+const isSignedIn = () => !!sync.provider()?.isSignedIn();
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function mountEditor(root, { startUrl, loomUrl }) {
   const initial = saved.loadCurrent();
@@ -44,7 +45,7 @@ export function mountEditor(root, { startUrl, loomUrl }) {
   root.innerHTML = `
     <div class="ldm-editbar" role="toolbar" aria-label="Designer">
       <div class="ldm-group">
-        <button type="button" data-act="keep" title="Save to My drafts: your Google Drive when you're signed in, otherwise this browser">Save</button>
+        <button type="button" data-act="keep" title="Save to My drafts: ${sync.words().where} when you're signed in, otherwise this browser">Save</button>
         <button type="button" data-act="wif">Download .wif</button>
         <button type="button" data-act="json" title="Loomination's own format">.json</button>
         <button type="button" data-act="png">.png</button>
@@ -352,11 +353,11 @@ export function mountEditor(root, { startUrl, loomUrl }) {
         saved.setCurrentId(id);
         if (store.get() === draft) saved.setDirty(false);
         status({
-          drive: `Saved “${title}” to My drafts in your Google Drive.`,
+          drive: `Saved “${title}” to My drafts in ${sync.words().where}.`,
           copy: `“${title}” was changed on another computer, so this version was saved as a copy. Both are in My drafts.`,
           browser: isSignedIn()
-            ? `Saved “${title}” in this browser. Your Google Drive couldn't be reached; it will go there next time.`
-            : `Saved “${title}” to My drafts in this browser. Sign in to keep it in your Google Drive.`,
+            ? `Saved “${title}” in this browser. ${cap(sync.words().where)} couldn't be reached; it will go there next time.`
+            : `Saved “${title}” to My drafts in this browser. Sign in to keep it in ${sync.words().where}.`,
         }[where]);
       } catch (err) {
         status(`Not saved: ${err.message} Download a .wif instead.`);

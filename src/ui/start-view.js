@@ -7,11 +7,11 @@ import { createDraft, normalizeDraft } from '../core/draft.js';
 import { readDraftFile } from './editor-view.js';
 import * as saved from './saved-drafts.js';
 import { paintThumbnail } from './draft-view.js';
-import { teatherApi } from './sync.js';
+import * as sync from './sync.js';
 import { escapeHtml, working } from './html.js';
 import { log } from './debug.js';
 
-const isSignedIn = () => !!teatherApi()?.isSignedIn();
+const isSignedIn = () => !!sync.provider()?.isSignedIn();
 
 export function mountStart(root, { libraryUrl, designerUrl, aiUrl, imageToWifUrl }) {
   const current = saved.loadCurrent();
@@ -31,7 +31,7 @@ export function mountStart(root, { libraryUrl, designerUrl, aiUrl, imageToWifUrl
       </section>` : ''}
     <div class="ldm-choices">
       ${libraryUrl ? `<a class="ldm-choice" href="${escapeHtml(libraryUrl)}"><strong>Browse the library</strong><span>Thousands of historical drafts from public-domain weaving books.</span></a>` : ''}
-      <button type="button" class="ldm-choice" data-act="mine"><strong>My drafts</strong><span>Drafts you've saved, in this browser or your Google Drive.</span></button>
+      <button type="button" class="ldm-choice" data-act="mine"><strong>My drafts</strong><span>Drafts you've saved, in this browser or ${sync.words().where}.</span></button>
       <button type="button" class="ldm-choice" data-act="open"><strong>Open a file</strong><span>A .wif file from any weaving program, or a Loomination .json file.</span></button>
       ${imageToWifUrl ? `<a class="ldm-choice" href="${escapeHtml(imageToWifUrl)}"><strong>From a picture</strong><span>Read a draft from a clean image of a drawdown.</span></a>` : ''}
       ${aiUrl ? `<a class="ldm-choice" href="${escapeHtml(aiUrl)}"><strong>Ask your AI</strong><span>Describe what you want to make and let a chat AI suggest drafts.</span></a>` : ''}
@@ -102,13 +102,13 @@ export function mountStart(root, { libraryUrl, designerUrl, aiUrl, imageToWifUrl
     renderMine(saved.localDrafts());
     mine.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     if (!isSignedIn()) {
-      note.textContent = 'Saved in this browser. Sign in with "Save to Google Drive" to keep them in your Drive as .wif files.';
+      note.textContent = `Saved in this browser. Sign in with "${sync.words().save}" to keep them in ${sync.words().where} as .wif files.`;
       return;
     }
-    const done = working(note, 'Checking your Google Drive…');
+    const done = working(note, `Checking ${sync.words().where}…`);
     const list = await saved.listDrafts();
     done();
-    note.textContent = 'Each draft is a .wif file in the Loomination folder of your Google Drive.';
+    note.textContent = `Each draft is a .wif file in the Loomination folder of ${sync.words().where}.`;
     renderMine(list);
   }
 
@@ -120,7 +120,7 @@ export function mountStart(root, { libraryUrl, designerUrl, aiUrl, imageToWifUrl
       li.innerHTML = `<span><strong></strong><br><small></small></span>
         <button type="button" data-use>Use this draft</button> <button type="button" data-remove>Delete</button>`;
       li.querySelector('strong').textContent = item.title || 'Untitled';
-      li.querySelector('small').textContent = `${item.draft.shafts} shafts · saved ${new Date(item.saved).toLocaleString()}${item.pending ? ' · not in Drive yet' : ''}`;
+      li.querySelector('small').textContent = `${item.draft.shafts} shafts · saved ${new Date(item.saved).toLocaleString()}${item.pending ? ` · not in ${sync.words().name} yet` : ''}`;
       li.querySelector('[data-use]').addEventListener('click', () => use(normalizeDraft(item.draft), item.id));
       li.querySelector('[data-remove]').addEventListener('click', async () => {
         if (!confirm(`Delete “${item.title || 'Untitled'}” from My drafts?`)) return;

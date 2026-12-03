@@ -69,9 +69,9 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
     window.scrollTo(0, 0);
   }
   const signIn = async () => {
-    const T = sync.teatherApi();
+    const T = sync.provider();
     if (!T) {
-      alert("Google Drive saving isn't available on this page right now. Try again later.");
+      alert(`Saving to ${sync.words().name} isn't available on this page right now. Try again later.`);
       return false;
     }
     try {
@@ -84,22 +84,23 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
   };
 
   window.addEventListener('hashchange', route);
-  sync.teatherApi()?.onAuthChange?.(() => route());
+  sync.provider()?.onAuthChange?.(() => route());
   route();
 
   // My Projects lives in the weaver's Google Drive, so it needs sign-in.
   function showSignIn() {
-    const available = !!sync.teatherApi();
+    const available = !!sync.provider();
+    const w = sync.words();
     root.innerHTML = `
       <header class="ldm-proj-head">
         <h2>My Projects</h2>
         <p>A record of what you've woven: the plan, how it measured up, the yarns, the finishing, a journal and photos.</p>
       </header>
       <section class="ldm-proj-signin">
-        <p><strong>Sign in first.</strong> My Projects is kept in your own Google Drive, so you need to sign in with “Save to Google Drive” to use it.</p>
+        <p><strong>Sign in first.</strong> My Projects is kept in ${w.where.replace(/^your /, 'your own ')}, so you need to sign in with “${w.save}” to use it.</p>
         ${available
-          ? '<button type="button" class="ldm-primary">Sign in with Google</button>'
-          : '<p class="ldm-hint">Google sign-in can’t be reached right now. Check your connection and reload the page.</p>'}
+          ? `<button type="button" class="ldm-primary">${w.signIn}</button>`
+          : `<p class="ldm-hint">${w.service} can’t be reached right now. Check your connection and reload the page.</p>`}
       </section>`;
     root.querySelector('.ldm-proj-signin button')?.addEventListener('click', async (ev) => {
       const done = working(ev.target, 'Signing in…');
@@ -280,7 +281,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
         bookNote.textContent = print
           ? 'In the print window, choose “Save as PDF” as the printer to keep a PDF.'
           : 'Downloaded. Open the file in any browser to read or print it.';
-        if (photos !== 'none' && !store.signedIn() && list.some((p) => p.photos.length)) bookNote.textContent += ' Photos were left out: sign in with “Save to Google Drive” to include them.';
+        if (photos !== 'none' && !store.signedIn() && list.some((p) => p.photos.length)) bookNote.textContent += ` Photos were left out: sign in with “${sync.words().save}” to include them.`;
       } catch (err) {
         doneNote();
         bookNote.textContent = `Could not make the book: ${err.message}`;
@@ -293,7 +294,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
 
     renderCards(store.local());
     if (store.signedIn()) {
-      const done = working(note, 'Checking your Google Drive…');
+      const done = working(note, `Checking ${sync.words().where}…`);
       recoverCurrentProject().then(() => store.list()).then((list) => {
         if (!root.contains(note)) return;
         done();
@@ -301,7 +302,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
         renderCards(list);
       });
     } else {
-      note.textContent = 'Kept in this browser. Sign in with “Save to Google Drive” to keep projects (and add photos) in your Drive.';
+      note.textContent = `Kept in this browser. Sign in with “${sync.words().save}” to keep projects (and add photos) in ${sync.words().where}.`;
     }
     return () => root.removeEventListener('click', onListClick);
   }
@@ -314,7 +315,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
       root.innerHTML = `<p><a class="ldm-back" href="#">← My Projects</a></p><p data-missing>That project isn't in this browser.</p>`;
       if (store.signedIn()) {
         const msg = root.querySelector('[data-missing]');
-        const done = working(msg, 'Looking for this project in your Google Drive…');
+        const done = working(msg, `Looking for this project in ${sync.words().where}…`);
         store.recover(id, [loadCurrent()?.meta.title || 'Untitled project', ''])
           .then(() => store.list())
           .then(() => {
@@ -322,7 +323,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
             if (store.get(id)) route();
             else {
               done();
-              msg.textContent = "That project isn't in this browser or your Google Drive. It may have been deleted.";
+              msg.textContent = `That project isn't in this browser or ${sync.words().where}. It may have been deleted.`;
             }
           });
       }
@@ -355,9 +356,9 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
       clearTimeout(timer);
       timer = 0;
       const r = await store.flush(project.id);
-      if (r.where === 'drive') showSave('Saved in your Google Drive');
+      if (r.where === 'drive') showSave(`Saved in ${sync.words().where}`);
       else if (r.where === 'copy') showSave('This project was changed on another computer, so your changes were saved as a copy in My Projects.');
-      else showSave(store.signedIn() ? "Saved in this browser; couldn't reach your Google Drive (will retry)." : 'Saved in this browser');
+      else showSave(store.signedIn() ? `Saved in this browser; couldn't reach ${sync.words().where} (will retry).` : 'Saved in this browser');
     }
     const onHide = () => { if (timer) flush(); };
     window.addEventListener('pagehide', onHide);
@@ -539,7 +540,7 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
           <label class="ldm-field">Notes <textarea name="text" rows="3" placeholder="Tension trouble, a broken end, how the beat felt, a change you made…"></textarea></label>
           ${signedIn
             ? '<label class="ldm-field">Photos <input type="file" name="photos" accept="image/*" multiple></label>'
-            : '<p class="ldm-hint">Sign in with “Save to Google Drive” to add photos to the journal.</p>'}
+            : `<p class="ldm-hint">Sign in with “${sync.words().save}” to add photos to the journal.</p>`}
           <div class="ldm-row"><button type="submit" class="ldm-primary">Add to the journal</button></div>
         </form>
         <ol class="ldm-proj-journal">
@@ -553,14 +554,14 @@ export function mountProjects(root, { startUrl, designerUrl, warpUrl }) {
 
     function photosHtml(p, signedIn) {
       if (!signedIn) {
-        return `<p>Photos are kept in your own Google Drive.</p>
+        return `<p>Photos are kept in ${sync.words().where.replace(/^your /, 'your own ')}.</p>
           <div class="ldm-row"><button type="button" class="ldm-primary" data-act="signin">Sign in to add photos</button></div>
           ${p.photos.length ? `<p class="ldm-hint">This project has ${p.photos.length} photo${p.photos.length === 1 ? '' : 's'}; sign in to see them.</p>` : ''}`;
       }
       return `
         <div class="ldm-proj-drop" data-drop>
           <button type="button" class="ldm-primary" data-act="add-photos">Add photos</button>
-          <span class="ldm-hint">or drop or paste pictures here. They're made smaller and saved in your Google Drive.</span>
+          <span class="ldm-hint">or drop or paste pictures here. They're made smaller and saved in ${sync.words().where}.</span>
         </div>
         <div class="ldm-proj-gallery">
           ${p.photos.map((ph) => `<figure data-photo-card="${e(ph.id)}">

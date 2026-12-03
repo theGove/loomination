@@ -192,7 +192,7 @@ export function mountWarpPlanner(root, { startUrl, coneUrl, projectsUrl }) {
     if (!myProjects.signedIn()) {
       return `<div class="ldm-warp-project">
         <button type="button" data-proj="signin">Save to My Projects</button>
-        <span class="ldm-hint">My Projects is kept in your Google Drive: you'll be asked to sign in first.</span>
+        <span class="ldm-hint">My Projects is kept in ${sync.words().where}: you'll be asked to sign in first.</span>
       </div>`;
     }
     const linked = linkedProject();
@@ -211,10 +211,10 @@ export function mountWarpPlanner(root, { startUrl, coneUrl, projectsUrl }) {
     if (btn.disabled) return;
     const done = working(btn, btn.dataset.proj === 'signin' ? 'Signing in…' : 'Saving…');
     if (btn.dataset.proj === 'signin') {
-      const T = sync.teatherApi();
+      const T = sync.provider();
       if (!T) {
         done();
-        btn.nextElementSibling.textContent = "Google sign-in can't be reached right now. Check your connection and reload the page.";
+        btn.nextElementSibling.textContent = `${sync.words().service} can't be reached right now. Check your connection and reload the page.`;
         return;
       }
       try {
@@ -241,7 +241,7 @@ export function mountWarpPlanner(root, { startUrl, coneUrl, projectsUrl }) {
     const where = (await myProjects.flush(project.id)).where;
     render();
     const note = out.querySelector('[data-proj-note]');
-    note.innerHTML = `${linked ? 'Updated' : 'Saved to My Projects'}${where === 'drive' ? ' and your Google Drive' : ''}. <a href="${escapeHtml(projectsUrl)}#p=${encodeURIComponent(project.id)}">Open the project</a>`;
+    note.innerHTML = `${linked ? 'Updated' : 'Saved to My Projects'}${where === 'drive' ? ` and ${sync.words().where}` : ''}. <a href="${escapeHtml(projectsUrl)}#p=${encodeURIComponent(project.id)}">Open the project</a>`;
   }
 
   function yarnSection(label, kind, rows, unit, draft, ypp) {

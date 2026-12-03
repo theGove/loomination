@@ -6,6 +6,7 @@
 import { planForLoom, runs, sleyFor } from '../core/loom.js';
 import { loadPageDraft } from './page-draft.js';
 import { escapeHtml } from './html.js';
+import * as sync from './sync.js';
 import { log, timed } from './debug.js';
 import { listLooms, loadLoom, saveLoom, chooseLoom, deleteLoom, unusedName, loomOptions, DEFAULT_LOOM } from './loom-profile.js';
 
@@ -38,7 +39,7 @@ export function mountLoomSetup(root, { startUrl, designerUrl, warpUrl }) {
       <label class="ldm-field">Weaving width, inches <input type="number" name="widthIn" min="0" max="200" step="0.5" placeholder="optional"></label>
       <label class="ldm-field">Reeds you own (dents per inch) <input type="text" name="reeds" inputmode="decimal" placeholder="8, 10, 12"></label>
       <label class="ldm-field">Sett, ends per inch <input type="number" name="epi" min="0" max="200" step="0.5" placeholder="optional"></label>
-      <p class="ldm-hint">Saved for next time, and on your Google Drive when you sign in.</p>
+      <p class="ldm-hint">Saved for next time, and in ${sync.words().where} when you sign in.</p>
     </form>
     <article class="ldm-instructions" aria-live="polite"><p class="ldm-status ldm-working">Loading…</p></article>`;
 
