@@ -65,8 +65,12 @@ export function markForUpload(storage = localStorage) {
   return n;
 }
 
+// Providers not offered yet. A browser already using one keeps working and can
+// still switch back to Google Drive. Remove an id here to offer it again.
+const HIDDEN = new Set(['usemycloud']);
+
 /** The providers a weaver could switch to from here. */
-export const alternatives = () => sync.providers().filter((p) => p.id !== sync.choice());
+export const alternatives = () => sync.providers().filter((p) => p.id !== sync.choice() && !HIDDEN.has(p.id));
 
 /** Switch this browser to another provider, bringing its data along, and reload. */
 export function switchTo(id, { storage = localStorage, reload = () => location.reload() } = {}) {
